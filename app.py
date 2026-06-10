@@ -17,7 +17,7 @@ import market_data as md
 import storage
 
 st.set_page_config(page_title="Terminal", page_icon="📈",
-                   layout="wide", initial_sidebar_state="collapsed")
+                   layout="wide", initial_sidebar_state="expanded")
 
 ORANGE = "#f0883e"
 GREEN = "#3fb950"
@@ -30,7 +30,9 @@ st.markdown(f"""
 html, body, [data-testid="stAppViewContainer"] {{
     background: #0a0c10; font-family: "SF Mono", ui-monospace, Menlo, monospace;
 }}
-[data-testid="stHeader"] {{ display: none; }}
+/* keep the header (it holds the sidebar toggle) but make it invisible */
+[data-testid="stHeader"] {{ background: transparent; height: 2rem; }}
+[data-testid="stToolbar"], [data-testid="stDecoration"] {{ display: none; }}
 .block-container {{ padding-top: 0.8rem; padding-bottom: 3rem; max-width: 1400px; }}
 
 /* top bar */
@@ -63,9 +65,11 @@ html, body, [data-testid="stAppViewContainer"] {{
 /* sector tiles */
 .tiles {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
           gap: 8px; }}
-.tile {{ border: 1px solid #1e242c; border-radius: 5px; padding: 10px 12px; }}
-.tile .n {{ font-size: 0.78rem; color: #c9d1d9; }}
-.tile .v {{ font-size: 0.85rem; font-weight: 700; margin-top: 2px; }}
+.tile {{ border: 1px solid #1e242c; border-left-width: 3px; border-radius: 3px;
+         padding: 9px 12px; background: #0f1319; }}
+.tile .n {{ font-size: 0.76rem; color: #c9d1d9; letter-spacing: 0.3px; }}
+.tile .v {{ font-size: 0.84rem; font-weight: 700; margin-top: 2px;
+            font-variant-numeric: tabular-nums; }}
 
 /* news rows */
 .panel {{ background: #0f1319; border: 1px solid #1e242c; border-radius: 6px;
@@ -90,11 +94,32 @@ html, body, [data-testid="stAppViewContainer"] {{
 
 div[data-testid="stMetric"] {{
     background: #0f1319; border: 1px solid #1e242c;
-    border-radius: 6px; padding: 10px 14px;
+    border-radius: 4px; padding: 12px 16px;
 }}
-[data-testid="stMetricValue"] {{ font-size: 1.3rem; }}
+[data-testid="stMetricValue"] {{ font-size: 1.25rem; font-variant-numeric: tabular-nums; }}
+[data-testid="stMetricLabel"] p {{
+    font-size: 0.7rem !important; color: {GRAY} !important;
+    text-transform: uppercase; letter-spacing: 1.5px;
+}}
 .kill-switch {{ color: {RED}; }}
 [data-testid="stSidebar"] {{ background: #0d1117; border-right: 1px solid #1e242c; }}
+
+/* numbers everywhere align */
+.card .px, .nmeta, [data-testid="stDataFrame"] {{ font-variant-numeric: tabular-nums; }}
+
+/* flat professional buttons */
+.stButton button, .stFormSubmitButton button {{
+    background: #161b22; border: 1px solid #2a313c; border-radius: 3px;
+    color: #c9d1d9; font-size: 0.78rem; letter-spacing: 0.5px;
+}}
+.stButton button:hover, .stFormSubmitButton button:hover {{
+    border-color: {ORANGE}; color: {ORANGE};
+}}
+
+/* status pill */
+.pill {{ display: inline-block; padding: 1px 9px; border-radius: 2px;
+         font-size: 0.7rem; letter-spacing: 1px; text-transform: uppercase;
+         border: 1px solid; }}
 </style>
 """, unsafe_allow_html=True)
 
@@ -217,7 +242,8 @@ with st.sidebar:
             st.session_state.finnhub_api_key = key_in
             st.rerun()
     else:
-        st.caption("✅ Finnhub connected")
+        st.markdown(f"<span style='color:{GREEN}; font-size:0.78rem'>● FINNHUB "
+                    "CONNECTED</span>", unsafe_allow_html=True)
 
     st.divider()
     st.subheader("Add Position")
@@ -243,14 +269,22 @@ with st.sidebar:
                 st.success(f"Added {f_symbol.upper().strip()}")
                 st.rerun()
 
-    if st.button("🔄 Refresh data", use_container_width=True):
+    if st.button("Refresh data", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
 
 if not has_key:
-    st.info("Open the sidebar (» top-left) to enter your free Finnhub API key, "
-            "or set the `FINNHUB_API_KEY` environment variable. Index quotes "
-            "still load without a key.")
+    with st.container(border=True):
+        kc1, kc2 = st.columns([3, 1], vertical_alignment="bottom")
+        key_main = kc1.text_input(
+            "Finnhub API key — required for quotes, news and earnings "
+            "(index levels load without it)",
+            type="password", placeholder="Paste your free key from finnhub.io")
+        if kc2.button("Connect", use_container_width=True) and key_main.strip():
+            st.session_state.finnhub_api_key = key_main.strip()
+            st.rerun()
+        st.caption("Get a free key at [finnhub.io/register](https://finnhub.io/register) "
+                   "— or set the `FINNHUB_API_KEY` environment variable before launch.")
 
 # ---------------------------------------------------------------- tabs
 tab_mkt, tab_watch, tab_earn, tab_news, tab_thesis, tab_port = st.tabs([
@@ -287,21 +321,21 @@ with tab_mkt:
             q = md.yahoo_quote(sym)
         if q:
             dp = q["dp"]
-            if dp >= 1:
-                bg, fg = "rgba(46,160,67,0.35)", GREEN
-            elif dp > 0.1:
-                bg, fg = "rgba(46,160,67,0.12)", GREEN
-            elif dp <= -1:
-                bg, fg = "rgba(248,81,73,0.30)", RED
+            if dp > 0.1:
+                fg, accent = GREEN, GREEN
+                bg = f"rgba(46,160,67,{min(0.06 + abs(dp) * 0.06, 0.25):.2f})"
             elif dp < -0.1:
-                bg, fg = "rgba(248,81,73,0.12)", RED
+                fg, accent = RED, RED
+                bg = f"rgba(248,81,73,{min(0.06 + abs(dp) * 0.06, 0.25):.2f})"
             else:
-                bg, fg = "transparent", GRAY
-            tiles += (f"<div class='tile' style='background:{bg}'>"
+                fg, accent, bg = GRAY, "#2a313c", "#0f1319"
+            tiles += (f"<div class='tile' style='background:{bg}; "
+                      f"border-left-color:{accent}'>"
                       f"<div class='n'>{name}</div>"
                       f"<div class='v' style='color:{fg}'>{dp:+.2f}%</div></div>")
         else:
-            tiles += (f"<div class='tile'><div class='n'>{name}</div>"
+            tiles += (f"<div class='tile' style='border-left-color:#2a313c'>"
+                      f"<div class='n'>{name}</div>"
                       f"<div class='v' style='color:{GRAY}'>—</div></div>")
     st.markdown(f"<div class='tiles'>{tiles}</div>", unsafe_allow_html=True)
 
@@ -326,8 +360,8 @@ with tab_watch:
                 f"<span class='r'>{len(data['positions'])} position(s)</span></div>",
                 unsafe_allow_html=True)
     if not data["positions"]:
-        st.info("No positions yet — open the sidebar (» top-left) and use the "
-                "**Add Position** form.")
+        st.info("No positions yet — use the **Add Position** form in the sidebar "
+                "(toggle with the arrow at the top-left).")
     else:
         rows = []
         for p in data["positions"]:
@@ -355,11 +389,11 @@ with tab_watch:
             use_container_width=True, hide_index=True,
         )
 
-        section("QUICK DELETE")
+        section("REMOVE POSITION")
         del_cols = st.columns(min(6, len(rows)))
         for i, row in enumerate(rows):
             with del_cols[i % len(del_cols)]:
-                if st.button(f"🗑 {row['Symbol']}", key=f"del_{row['id']}",
+                if st.button(f"✕ {row['Symbol']}", key=f"del_{row['id']}",
                              use_container_width=True):
                     storage.remove_position(data, row["id"])
                     st.rerun()
@@ -449,10 +483,11 @@ with tab_thesis:
     for name in sorted(data["theses"]):
         t = data["theses"][name]
         positions = [p for p in data["positions"] if p["thesis"] == name]
-        badge = {"Forming": "🟡", "Active": "🟢",
-                 "Validating": "🔵", "Invalidated": "🔴"}.get(t["status"], "⚪")
-        with st.expander(f"{badge} {name} — {t['status']} "
-                         f"({len(positions)} position(s))",
+        badge = {"Forming": ":orange[●]", "Active": ":green[●]",
+                 "Validating": ":blue[●]", "Invalidated": ":red[●]"}.get(
+                     t["status"], "○")
+        with st.expander(f"{badge} **{name}** — {t['status'].upper()} · "
+                         f"{len(positions)} position(s)",
                          expanded=t["status"] == "Active"):
             if positions:
                 st.markdown("**Positions:** " + ", ".join(
@@ -476,7 +511,8 @@ with tab_thesis:
             if t["kill_switches"]:
                 st.markdown("**Kill switches:**")
                 for k in t["kill_switches"]:
-                    st.markdown(f"- <span class='kill-switch'>⚠️ {k}</span>",
+                    st.markdown(f"<div class='kill-switch' style='font-size:0.85rem; "
+                                f"padding:2px 0'>▪ {k}</div>",
                                 unsafe_allow_html=True)
 
 # ================================================================ PORTFOLIO
