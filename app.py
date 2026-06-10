@@ -10,45 +10,99 @@ import datetime as dt
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 import finnhub_client as fh
+import market_data as md
 import storage
 
-st.set_page_config(page_title="Investing Terminal", page_icon="📈",
-                   layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="Terminal", page_icon="📈",
+                   layout="wide", initial_sidebar_state="collapsed")
+
+ORANGE = "#f0883e"
+GREEN = "#3fb950"
+RED = "#f85149"
+GRAY = "#8b949e"
 
 # ---------------------------------------------------------------- styling
-st.markdown("""
+st.markdown(f"""
 <style>
-.block-container { padding-top: 1.5rem; }
-[data-testid="stMetricValue"] { font-size: 1.4rem; }
-[data-testid="stMetricDelta"] { font-size: 0.9rem; }
-div[data-testid="stMetric"] {
-    background: #161b22; border: 1px solid #21262d;
-    border-radius: 8px; padding: 10px 14px;
-}
-.news-item { border-left: 3px solid #00d09c; padding: 6px 12px;
-             margin-bottom: 10px; background: #161b22; border-radius: 4px; }
-.news-meta { color: #8b949e; font-size: 0.8rem; }
-.kill-switch { color: #f85149; }
+html, body, [data-testid="stAppViewContainer"] {{
+    background: #0a0c10; font-family: "SF Mono", ui-monospace, Menlo, monospace;
+}}
+[data-testid="stHeader"] {{ display: none; }}
+.block-container {{ padding-top: 0.8rem; padding-bottom: 3rem; max-width: 1400px; }}
+
+/* top bar */
+.topbar {{
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid #1e242c; padding: 6px 2px 12px 2px; margin-bottom: 4px;
+}}
+.brand {{ color: {ORANGE}; font-weight: 700; letter-spacing: 3px; font-size: 0.95rem; }}
+
+/* section headers */
+.sec {{
+    display: flex; justify-content: space-between; align-items: baseline;
+    margin: 22px 0 10px 0;
+}}
+.sec span.t {{ color: {GRAY}; font-size: 0.75rem; letter-spacing: 2px; font-weight: 600; }}
+.sec span.r {{ color: {GRAY}; font-size: 0.75rem; }}
+.page-title {{ color: #e6edf3; font-size: 1.05rem; font-weight: 700; letter-spacing: 1.5px; }}
+
+/* index cards */
+.cards {{ display: flex; gap: 10px; flex-wrap: wrap; }}
+.card {{
+    flex: 1 1 160px; background: #0f1319; border: 1px solid #1e242c;
+    border-radius: 6px; padding: 12px 14px; min-width: 155px;
+}}
+.card .top {{ display: flex; justify-content: space-between; color: {GRAY};
+              font-size: 0.72rem; margin-bottom: 6px; letter-spacing: 0.5px; }}
+.card .px {{ color: #e6edf3; font-size: 1.35rem; font-weight: 700; }}
+.card .chg {{ font-size: 0.78rem; margin-top: 4px; }}
+
+/* sector tiles */
+.tiles {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+          gap: 8px; }}
+.tile {{ border: 1px solid #1e242c; border-radius: 5px; padding: 10px 12px; }}
+.tile .n {{ font-size: 0.78rem; color: #c9d1d9; }}
+.tile .v {{ font-size: 0.85rem; font-weight: 700; margin-top: 2px; }}
+
+/* news rows */
+.panel {{ background: #0f1319; border: 1px solid #1e242c; border-radius: 6px;
+          padding: 4px 16px; }}
+.nrow {{ border-bottom: 1px solid #1a2029; padding: 11px 2px; }}
+.nrow:last-child {{ border-bottom: none; }}
+.nrow a {{ color: #e6edf3 !important; text-decoration: none; font-size: 0.88rem; }}
+.nrow a:hover {{ color: {ORANGE} !important; }}
+.nmeta {{ color: {GRAY}; font-size: 0.74rem; margin-top: 3px; }}
+.ntag {{ color: {ORANGE}; font-weight: 700; margin-right: 6px; }}
+
+/* tabs as terminal nav */
+.stTabs [data-baseweb="tab-list"] {{
+    gap: 4px; border-bottom: 1px solid #1e242c; background: transparent;
+}}
+.stTabs [data-baseweb="tab"] {{
+    color: {GRAY}; font-size: 0.78rem; letter-spacing: 1.5px;
+    text-transform: uppercase; padding: 8px 14px;
+}}
+.stTabs [aria-selected="true"] {{ color: {ORANGE} !important; }}
+.stTabs [data-baseweb="tab-highlight"] {{ background-color: {ORANGE}; }}
+
+div[data-testid="stMetric"] {{
+    background: #0f1319; border: 1px solid #1e242c;
+    border-radius: 6px; padding: 10px 14px;
+}}
+[data-testid="stMetricValue"] {{ font-size: 1.3rem; }}
+.kill-switch {{ color: {RED}; }}
+[data-testid="stSidebar"] {{ background: #0d1117; border-right: 1px solid #1e242c; }}
 </style>
 """, unsafe_allow_html=True)
 
-# Free tier can't quote raw indices, so liquid ETF/proxy tickers stand in.
-INDEX_PROXIES = [
-    ("S&P 500", "SPY"),
-    ("Nasdaq 100", "QQQ"),
-    ("Russell 2000", "IWM"),
-    ("VIX (proxy)", "VIXY"),
-    ("10Y Yield (proxy)", "IEF"),
-    ("Dollar Index (proxy)", "UUP"),
-]
-
 SECTOR_ETFS = {
-    "Technology": "XLK", "Financials": "XLF", "Energy": "XLE",
-    "Healthcare": "XLV", "Industrials": "XLI", "Cons. Disc.": "XLY",
-    "Cons. Staples": "XLP", "Utilities": "XLU", "Materials": "XLB",
-    "Real Estate": "XLRE", "Comm. Services": "XLC",
+    "Technology": "XLK", "Healthcare": "XLV", "Financials": "XLF",
+    "Energy": "XLE", "Consumer Disc.": "XLY", "Industrials": "XLI",
+    "Consumer Stap.": "XLP", "Utilities": "XLU", "Real Estate": "XLRE",
+    "Materials": "XLB", "Comm. Services": "XLC",
 }
 
 # ---------------------------------------------------------------- state
@@ -59,20 +113,101 @@ data = st.session_state.data
 
 def pnl_color(val):
     if isinstance(val, (int, float)):
-        return "color: #3fb950" if val > 0 else ("color: #f85149" if val < 0 else "")
+        return f"color: {GREEN}" if val > 0 else (f"color: {RED}" if val < 0 else "")
     return ""
 
 
-def fmt_ts(unix_ts):
+def rel_time(unix_ts) -> str:
     try:
-        return dt.datetime.fromtimestamp(unix_ts).strftime("%Y-%m-%d %H:%M")
+        delta = dt.datetime.now() - dt.datetime.fromtimestamp(unix_ts)
     except (TypeError, ValueError, OSError):
         return "—"
+    s = int(delta.total_seconds())
+    if s < 60:
+        return "just now"
+    if s < 3600:
+        return f"{s // 60} minutes ago"
+    if s < 86400:
+        h = s // 3600
+        return f"about {h} hour{'s' if h > 1 else ''} ago"
+    d = s // 86400
+    return f"{d} day{'s' if d > 1 else ''} ago"
 
+
+def section(title: str, right: str = ""):
+    st.markdown(f"<div class='sec'><span class='t'>{title}</span>"
+                f"<span class='r'>{right}</span></div>", unsafe_allow_html=True)
+
+
+def chg_html(d: float, dp: float, decimals: int = 2) -> str:
+    color, arrow = (GREEN, "↗") if d >= 0 else (RED, "↘")
+    return (f"<span style='color:{color}'>{arrow} {d:+,.{decimals}f} "
+            f"({dp:+.2f}%)</span>")
+
+
+def news_row(item, tag: str = "") -> str:
+    tag_html = f"<span class='ntag'>{tag}</span>" if tag else ""
+    return (f"<div class='nrow'>{tag_html}"
+            f"<a href='{item.get('url', '#')}' target='_blank'>"
+            f"{item.get('headline', '')}</a>"
+            f"<div class='nmeta'>{item.get('source', '')} · "
+            f"{rel_time(item.get('datetime'))}</div></div>")
+
+
+# ---------------------------------------------------------------- top bar
+c_brand, c_search, c_clock = st.columns([2, 4, 3])
+with c_brand:
+    st.markdown("<div style='padding-top:14px'><span class='brand'>TERMINAL"
+                "</span></div>", unsafe_allow_html=True)
+with c_search:
+    ticker_q = st.text_input("Search ticker", placeholder="🔍  Search ticker…",
+                             label_visibility="collapsed").strip().upper()
+with c_clock:
+    components.html(f"""
+    <div id="clk" style="font-family: ui-monospace, Menlo, monospace;
+        font-size: 13px; color: #8b949e; text-align: right; padding-top: 12px;">
+    </div>
+    <script>
+    function tick() {{
+        const now = new Date();
+        const ny = new Date(now.toLocaleString('en-US', {{timeZone: 'America/New_York'}}));
+        const day = ny.getDay(), mins = ny.getHours() * 60 + ny.getMinutes();
+        const open = day >= 1 && day <= 5 && mins >= 570 && mins < 960;
+        const t = now.toTimeString().slice(0, 8);
+        document.getElementById('clk').innerHTML =
+            '<span style="color:' + (open ? '{GREEN}' : '{RED}') + '">●</span> ' +
+            (open ? 'OPEN' : 'CLOSED') + ' &nbsp;<b style="color:#e6edf3">' + t + '</b>';
+    }}
+    tick(); setInterval(tick, 1000);
+    </script>""", height=44)
+
+st.markdown("<div style='border-bottom:1px solid #1e242c; "
+            "margin:-10px 0 10px 0'></div>", unsafe_allow_html=True)
+
+watch_symbols = sorted({p["symbol"] for p in data["positions"]})
+has_key = bool(fh.get_api_key())
+
+# ticker search result strip
+if ticker_q:
+    q = fh.quote(ticker_q) if has_key else None
+    if q:
+        profile = fh.company_profile(ticker_q)
+        name = profile.get("name", "") if profile else ""
+        st.markdown(
+            f"<div class='panel' style='padding:10px 16px; margin-bottom:6px'>"
+            f"<span class='ntag'>{ticker_q}</span>"
+            f"<span style='color:#c9d1d9'>{name}</span> &nbsp; "
+            f"<b style='color:#e6edf3; font-size:1.05rem'>${q['c']:,.2f}</b> &nbsp;"
+            f"{chg_html(q['d'], q['dp'])}</div>", unsafe_allow_html=True)
+    else:
+        st.markdown(f"<div class='panel' style='padding:10px 16px; margin-bottom:6px; "
+                    f"color:{GRAY}'>No quote for “{ticker_q}”"
+                    f"{'' if has_key else ' — add your Finnhub API key in the sidebar'}"
+                    f"</div>", unsafe_allow_html=True)
 
 # ---------------------------------------------------------------- sidebar
 with st.sidebar:
-    st.title("📈 Terminal")
+    st.markdown("<span class='brand'>TERMINAL</span>", unsafe_allow_html=True)
 
     if not fh.get_api_key():
         st.warning("No Finnhub API key found.")
@@ -112,72 +247,87 @@ with st.sidebar:
         st.cache_data.clear()
         st.rerun()
 
-watch_symbols = sorted({p["symbol"] for p in data["positions"]})
-has_key = bool(fh.get_api_key())
-
 if not has_key:
-    st.info("👈 Enter your free Finnhub API key in the sidebar (or set the "
-            "`FINNHUB_API_KEY` environment variable) to load live data.")
+    st.info("Open the sidebar (» top-left) to enter your free Finnhub API key, "
+            "or set the `FINNHUB_API_KEY` environment variable. Index quotes "
+            "still load without a key.")
 
 # ---------------------------------------------------------------- tabs
 tab_mkt, tab_watch, tab_earn, tab_news, tab_thesis, tab_port = st.tabs([
-    "🌍 Market Overview", "👁 Watchlist", "📅 Earnings",
-    "📰 News Feed", "🧠 Thesis Dashboard", "💼 Portfolio",
+    "Market Overview", "Watchlist", "Earnings",
+    "News Feed", "Thesis", "Portfolio",
 ])
+
+today_str = dt.date.today().strftime("%a, %b %d, %Y")
 
 # ================================================================ MARKET
 with tab_mkt:
-    st.subheader("Key Indices")
-    st.caption("Free-tier Finnhub can't quote raw indices, so liquid ETF "
-               "proxies are shown (SPY, QQQ, IWM, VIXY, IEF, UUP).")
-    cols = st.columns(len(INDEX_PROXIES))
-    for col, (label, sym) in zip(cols, INDEX_PROXIES):
-        q = fh.quote(sym) if has_key else None
-        with col:
-            if q:
-                st.metric(f"{label} ({sym})", f"{q['c']:,.2f}",
-                          f"{q['d']:+,.2f} ({q['dp']:+.2f}%)")
-            else:
-                st.metric(f"{label} ({sym})", "—")
+    st.markdown(f"<div class='sec'><span class='page-title'>MARKET OVERVIEW"
+                f"</span><span class='r'>{today_str}</span></div>",
+                unsafe_allow_html=True)
 
-    st.subheader("Sector Performance")
-    sector_rows = []
+    section("KEY INDICES")
+    cards = ""
+    for label, ysym, proxy in md.INDICES:
+        q, shown = md.index_quote(ysym, proxy)
+        if q:
+            body = (f"<div class='px'>{q['c']:,.2f}</div>"
+                    f"<div class='chg'>{chg_html(q['d'], q['dp'])}</div>")
+        else:
+            body = f"<div class='px' style='color:{GRAY}'>—</div><div class='chg'></div>"
+        cards += (f"<div class='card'><div class='top'><span>{label}</span>"
+                  f"<span>{shown}</span></div>{body}</div>")
+    st.markdown(f"<div class='cards'>{cards}</div>", unsafe_allow_html=True)
+
+    section("SECTOR PERFORMANCE")
+    tiles = ""
     for name, sym in SECTOR_ETFS.items():
         q = fh.quote(sym) if has_key else None
-        sector_rows.append({
-            "Sector": name, "ETF": sym,
-            "Price": q["c"] if q else None,
-            "Change %": q["dp"] if q else None,
-        })
-    sector_df = pd.DataFrame(sector_rows)
-    if sector_df["Change %"].notna().any():
-        sector_df = sector_df.sort_values("Change %", ascending=False)
-    st.dataframe(
-        sector_df.style.map(pnl_color, subset=["Change %"])
-                 .format({"Price": "${:,.2f}", "Change %": "{:+.2f}%"},
-                         na_rep="—"),
-        use_container_width=True, hide_index=True,
-    )
+        if q is None:
+            q = md.yahoo_quote(sym)
+        if q:
+            dp = q["dp"]
+            if dp >= 1:
+                bg, fg = "rgba(46,160,67,0.35)", GREEN
+            elif dp > 0.1:
+                bg, fg = "rgba(46,160,67,0.12)", GREEN
+            elif dp <= -1:
+                bg, fg = "rgba(248,81,73,0.30)", RED
+            elif dp < -0.1:
+                bg, fg = "rgba(248,81,73,0.12)", RED
+            else:
+                bg, fg = "transparent", GRAY
+            tiles += (f"<div class='tile' style='background:{bg}'>"
+                      f"<div class='n'>{name}</div>"
+                      f"<div class='v' style='color:{fg}'>{dp:+.2f}%</div></div>")
+        else:
+            tiles += (f"<div class='tile'><div class='n'>{name}</div>"
+                      f"<div class='v' style='color:{GRAY}'>—</div></div>")
+    st.markdown(f"<div class='tiles'>{tiles}</div>", unsafe_allow_html=True)
 
-    st.subheader("Market Headlines")
-    headlines = fh.general_news("general", limit=15) if has_key else []
+    section("LATEST HEADLINES")
+    headlines = fh.general_news("general", limit=30) if has_key else []
     if not headlines:
-        st.caption("No headlines available.")
-    for item in headlines:
-        st.markdown(
-            f"<div class='news-item'>"
-            f"<a href='{item.get('url', '#')}' target='_blank'>"
-            f"<b>{item.get('headline', '')}</b></a><br>"
-            f"<span class='news-meta'>{item.get('source', '')} · "
-            f"{fmt_ts(item.get('datetime'))}</span></div>",
-            unsafe_allow_html=True,
-        )
+        st.markdown(f"<div class='panel' style='padding:14px 16px; color:{GRAY}'>"
+                    "No headlines — an API key is required for news.</div>",
+                    unsafe_allow_html=True)
+    else:
+        rows = "".join(news_row(h) for h in headlines[:6])
+        st.markdown(f"<div class='panel'>{rows}</div>", unsafe_allow_html=True)
+        if len(headlines) > 6:
+            with st.expander("View all"):
+                rows = "".join(news_row(h) for h in headlines[6:])
+                st.markdown(f"<div class='panel'>{rows}</div>",
+                            unsafe_allow_html=True)
 
 # ================================================================ WATCHLIST
 with tab_watch:
-    st.subheader("Watchlist")
+    st.markdown(f"<div class='sec'><span class='page-title'>WATCHLIST</span>"
+                f"<span class='r'>{len(data['positions'])} position(s)</span></div>",
+                unsafe_allow_html=True)
     if not data["positions"]:
-        st.info("No positions yet — add one from the sidebar form.")
+        st.info("No positions yet — open the sidebar (» top-left) and use the "
+                "**Add Position** form.")
     else:
         rows = []
         for p in data["positions"]:
@@ -205,7 +355,7 @@ with tab_watch:
             use_container_width=True, hide_index=True,
         )
 
-        st.markdown("**Quick delete**")
+        section("QUICK DELETE")
         del_cols = st.columns(min(6, len(rows)))
         for i, row in enumerate(rows):
             with del_cols[i % len(del_cols)]:
@@ -216,7 +366,8 @@ with tab_watch:
 
 # ================================================================ EARNINGS
 with tab_earn:
-    st.subheader("Earnings Calendar")
+    st.markdown("<div class='sec'><span class='page-title'>EARNINGS CALENDAR"
+                "</span></div>", unsafe_allow_html=True)
     c1, c2, c3 = st.columns([1, 1, 1])
     d_from = c1.date_input("From", dt.date.today())
     d_to = c2.date_input("To", dt.date.today() + dt.timedelta(days=30))
@@ -229,7 +380,8 @@ with tab_earn:
 
     if not cal:
         st.caption("No earnings found for this range"
-                   + (" / watchlist." if only_watch else "."))
+                   + (" / watchlist." if only_watch else ".")
+                   + ("" if has_key else " An API key is required."))
     else:
         edf = pd.DataFrame([{
             "Date": e.get("date"), "Symbol": e.get("symbol"),
@@ -259,7 +411,8 @@ with tab_earn:
 
 # ================================================================ NEWS
 with tab_news:
-    st.subheader("News Feed")
+    st.markdown("<div class='sec'><span class='page-title'>NEWS FEED"
+                "</span></div>", unsafe_allow_html=True)
     if not watch_symbols:
         st.info("Add watchlist positions to see symbol-specific news.")
     else:
@@ -281,23 +434,18 @@ with tab_news:
         articles.sort(key=lambda a: a.get("datetime", 0), reverse=True)
 
         st.caption(f"{len(articles)} articles")
-        for a in articles[:80]:
-            st.markdown(
-                f"<div class='news-item'>"
-                f"<b>[{a['_symbol']}]</b> "
-                f"<a href='{a.get('url', '#')}' target='_blank'>"
-                f"<b>{a.get('headline', '')}</b></a><br>"
-                f"<span class='news-meta'>{a.get('source', '')} · "
-                f"{fmt_ts(a.get('datetime'))}</span></div>",
-                unsafe_allow_html=True,
-            )
+        if articles:
+            rows = "".join(news_row(a, tag=a["_symbol"]) for a in articles[:80])
+            st.markdown(f"<div class='panel'>{rows}</div>",
+                        unsafe_allow_html=True)
 
 # ================================================================ THESIS
 with tab_thesis:
-    st.subheader("Thesis Dashboard")
+    st.markdown("<div class='sec'><span class='page-title'>THESIS DASHBOARD"
+                "</span></div>", unsafe_allow_html=True)
     if not data["theses"]:
         st.info("Theses are created automatically when you add a position "
-                "with a thesis name.")
+                "with a thesis name (sidebar form).")
     for name in sorted(data["theses"]):
         t = data["theses"][name]
         positions = [p for p in data["positions"] if p["thesis"] == name]
@@ -333,13 +481,14 @@ with tab_thesis:
 
 # ================================================================ PORTFOLIO
 with tab_port:
-    st.subheader("Portfolio Summary")
+    st.markdown("<div class='sec'><span class='page-title'>PORTFOLIO SUMMARY"
+                "</span></div>", unsafe_allow_html=True)
     open_pos = [p for p in data["positions"]
                 if p["status"] in ("Long", "Short") and p["shares"]]
     if not open_pos:
         st.info("No open positions (status Long/Short with shares ≠ 0).")
     elif not has_key:
-        st.caption("Live prices required — enter an API key.")
+        st.caption("Live prices required — enter an API key in the sidebar.")
     else:
         total_value = total_cost = total_pnl = day_pnl = 0.0
         long_exp = short_exp = 0.0
@@ -381,8 +530,7 @@ with tab_port:
         r2[2].metric("Net Exposure", f"${long_exp + short_exp:,.2f}")
         r2[3].metric("Gross Exposure", f"${gross:,.2f}")
 
-        st.divider()
-        st.markdown("**Exposure by thesis**")
+        section("EXPOSURE BY THESIS")
         by_thesis = {}
         for p in open_pos:
             q = fh.quote(p["symbol"])
