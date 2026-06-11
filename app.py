@@ -529,9 +529,9 @@ if not has_key:
                    "— or set the `FINNHUB_API_KEY` environment variable before launch.")
 
 # ---------------------------------------------------------------- tabs
-tab_mkt, tab_watch, tab_earn, tab_news, tab_thesis, tab_port = st.tabs([
+tab_mkt, tab_watch, tab_earn, tab_news, tab_thesis, tab_port, tab_charts = st.tabs([
     "Market Overview", "Watchlist", "Earnings",
-    "News Feed", "Thesis", "Portfolio",
+    "News Feed", "Thesis", "Portfolio", "Charts",
 ])
 
 today_str = dt.date.today().strftime("%a, %b %d, %Y")
@@ -644,20 +644,27 @@ with tab_watch:
 with tab_earn:
     st.markdown("<div class='sec'><span class='page-title'>EARNINGS CALENDAR"
                 "</span></div>", unsafe_allow_html=True)
-    c1, c2, c3 = st.columns([1, 1, 1])
+    c1, c2, c3, c4 = st.columns([1, 1, 1, 1])
     d_from = c1.date_input("From", dt.date.today())
     d_to = c2.date_input("To", dt.date.today() + dt.timedelta(days=30))
-    only_watch = c3.toggle("Watchlist symbols only", value=bool(watch_symbols))
+    only_watch = c3.toggle("Watchlist only", value=False)
+    only_r1k = c4.toggle("Russell 1000 only", value=True)
 
     cal = (fh.earnings_calendar(d_from.isoformat(), d_to.isoformat())
            if has_key else [])
-    if only_watch:
+    if only_watch and watch_symbols:
         cal = [e for e in cal if e.get("symbol") in watch_symbols]
+    if only_r1k:
+        r1k = md.russell_1000_tickers()
+        if r1k:
+            cal = [e for e in cal if e.get("symbol") in r1k]
+        # if fetch failed, r1k is empty — don't filter (degrade gracefully)
 
     if not cal:
         st.caption("No earnings found for this range"
-                   + (" / watchlist." if only_watch else ".")
-                   + ("" if has_key else " An API key is required."))
+                   + (" / watchlist" if only_watch else "")
+                   + (" / Russell 1000" if only_r1k else "")
+                   + ("." if has_key else " — an API key is required."))
     else:
         edf = pd.DataFrame([{
             "Date": e.get("date"), "Symbol": e.get("symbol"),
@@ -824,3 +831,143 @@ with tab_port:
                    .format({"Net Exposure": "${:+,.2f}"}),
                 use_container_width=True, hide_index=True,
             )
+
+# ================================================================ CHARTS
+with tab_charts:
+    st.markdown("<div class='sec'><span class='page-title'>MULTI-CHART VIEW"
+                "</span></div>", unsafe_allow_html=True)
+
+    # layout selector
+    layout_opt = st.radio(
+        "Layout", ["1 panel", "2 panels", "3 panels", "4 panels"],
+        horizontal=True, label_visibility="collapsed",
+        key="chart_layout",
+    )
+    n_panels = int(layout_opt[0])
+
+    # initialise / resize session state ticker list
+    if "chart_tickers" not in st.session_state:
+        st.session_state.chart_tickers = ["SPY", "QQQ", "GLD", "CL=F"]
+    while len(st.session_state.chart_tickers) < 4:
+        st.session_state.chart_tickers.append("")
+
+    RANGES = list(md.CHART_RANGES.keys())
+
+    def _chart_panel(panel_idx: int, container):
+        """Render one self-contained chart panel inside `container`."""
+        with container:
+            ticker_key = f"ct_{panel_idx}"
+            range_key = f"cr_{panel_idx}"
+
+            sym = st.text_input(
+                f"Symbol {panel_idx + 1}",
+                value=st.session_state.chart_tickers[panel_idx],
+                key=ticker_key,
+                label_visibility="collapsed",
+                placeholder=f"Ticker {panel_idx + 1}…",
+            ).strip().upper()
+            st.session_state.chart_tickers[panel_idx] = sym
+
+            rng = st.radio(
+                "Range", RANGES, index=2, horizontal=True,
+                label_visibility="collapsed", key=range_key,
+            )
+
+            if not sym:
+                st.markdown(f"<div style='height:260px; display:flex; "
+                            f"align-items:center; justify-content:center; "
+                            f"color:{GRAY}; font-size:0.8rem; "
+                            f"border:1px dashed #1e242c; border-radius:4px'>"
+                            f"Enter a ticker above</div>",
+                            unsafe_allow_html=True)
+                return
+
+            r_, i_ = md.CHART_RANGES[rng]
+            chart = md.yahoo_chart(sym, r_, i_)
+            if not chart:
+                st.markdown(f"<div style='height:260px; display:flex; "
+                            f"align-items:center; justify-content:center; "
+                            f"color:{RED}; font-size:0.8rem; "
+                            f"border:1px dashed #1e242c; border-radius:4px'>"
+                            f"No data for {sym}</div>",
+                            unsafe_allow_html=True)
+                return
+
+            rows = chart["rows"]
+            meta = chart["meta"]
+            price = meta.get("regularMarketPrice") or rows[-1][4]
+            prev_close = meta.get("chartPreviousClose") or (rows[-2][4] if len(rows) > 1 else price)
+            chg = price - prev_close
+            chg_pct = (price / prev_close - 1) * 100 if prev_close else 0
+            name = meta.get("shortName") or meta.get("longName") or ""
+
+            color = GREEN if chg >= 0 else RED
+            st.markdown(
+                f"<div style='display:flex; justify-content:space-between; "
+                f"align-items:baseline; margin-bottom:2px'>"
+                f"<span style='color:{ORANGE}; font-weight:700'>{sym}</span>"
+                f"<span style='color:#8b949e; font-size:0.72rem'>{name[:28]}</span>"
+                f"</div>"
+                f"<div style='display:flex; gap:10px; align-items:baseline; "
+                f"margin-bottom:4px'>"
+                f"<span style='color:#e6edf3; font-size:1.1rem; font-weight:700; "
+                f"font-variant-numeric:tabular-nums'>{price:,.2f}</span>"
+                f"<span style='color:{color}; font-size:0.8rem'>"
+                f"{'↗' if chg >= 0 else '↘'} {chg:+,.2f} ({chg_pct:+.2f}%)</span>"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+
+            # compact candle+volume chart (shorter height for multi-panel)
+            height = 320 if n_panels <= 2 else 240
+            dates = [dt.datetime.fromtimestamp(r[0]) for r in rows]
+            o = [r[1] for r in rows]; h = [r[2] for r in rows]
+            l = [r[3] for r in rows]; c = [r[4] for r in rows]
+            v = [r[5] or 0 for r in rows]
+            intraday = i_.endswith("m")
+            fig = make_subplots(rows=2, cols=1, shared_xaxes=True,
+                                row_heights=[0.78, 0.22], vertical_spacing=0.02)
+            fig.add_trace(go.Candlestick(
+                x=dates, open=o, high=h, low=l, close=c, showlegend=False,
+                increasing_line_color=GREEN, increasing_fillcolor=GREEN,
+                decreasing_line_color=RED, decreasing_fillcolor=RED,
+                line=dict(width=1)), row=1, col=1)
+            fig.add_trace(go.Bar(
+                x=dates, y=v, showlegend=False,
+                marker_color=[GREEN if cc >= oo else RED for oo, cc in zip(o, c)],
+                marker_line_width=0), row=2, col=1)
+            breaks = [dict(bounds=["sat", "mon"])]
+            if intraday:
+                breaks.append(dict(bounds=[16, 9.5], pattern="hour"))
+            fig.update_layout(
+                paper_bgcolor="#0f1319", plot_bgcolor="#0f1319", height=height,
+                margin=dict(l=0, r=0, t=4, b=0),
+                font=dict(family="ui-monospace, Menlo, monospace", size=10, color=GRAY),
+                xaxis_rangeslider_visible=False, bargap=0.2,
+            )
+            fig.update_xaxes(gridcolor="#1a2029", rangebreaks=breaks)
+            fig.update_yaxes(gridcolor="#1a2029", side="right",
+                             tickformat=",.2f", row=1, col=1)
+            fig.update_yaxes(gridcolor="#1a2029", side="right", row=2, col=1)
+            st.plotly_chart(fig, use_container_width=True,
+                            config={"displayModeBar": False})
+
+    # render grid
+    if n_panels == 1:
+        _chart_panel(0, st.container())
+    elif n_panels == 2:
+        col_a, col_b = st.columns(2, gap="medium")
+        _chart_panel(0, col_a)
+        _chart_panel(1, col_b)
+    elif n_panels == 3:
+        col_a, col_b, col_c = st.columns(3, gap="medium")
+        _chart_panel(0, col_a)
+        _chart_panel(1, col_b)
+        _chart_panel(2, col_c)
+    else:
+        col_a, col_b = st.columns(2, gap="medium")
+        _chart_panel(0, col_a)
+        _chart_panel(1, col_b)
+        col_c, col_d = st.columns(2, gap="medium")
+        _chart_panel(2, col_c)
+        _chart_panel(3, col_d)

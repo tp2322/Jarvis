@@ -1,25 +1,30 @@
 """Index quotes via Yahoo Finance's public chart endpoint (no key needed).
 
-Finnhub's free tier can't quote raw indices (^GSPC, ^VIX, ...), so the
-Market Overview uses Yahoo for true index levels and falls back to the
-Finnhub ETF proxy when Yahoo is unreachable.
+Finnhub's free tier can't quote raw indices, so the Market Overview uses
+Yahoo for true index levels and falls back to a Finnhub ETF proxy when
+Yahoo is unreachable.
 """
 
 from __future__ import annotations
+
+import csv
+import io
 
 import requests
 import streamlit as st
 
 import finnhub_client as fh
 
-# (display name, yahoo index symbol, finnhub ETF proxy)
+# (display name, yahoo symbol, finnhub ETF proxy)
 INDICES = [
-    ("S&P 500", "^GSPC", "SPY"),
-    ("NASDAQ", "^IXIC", "QQQ"),
-    ("DOW 30", "^DJI", "DIA"),
-    ("Russell 2000", "^RUT", "IWM"),
-    ("VIX", "^VIX", "VIXY"),
-    ("10Y Yield", "^TNX", "IEF"),
+    ("S&P 500",      "^GSPC",      "SPY"),
+    ("NASDAQ",       "^IXIC",      "QQQ"),
+    ("Dow 30",       "^DJI",       "DIA"),
+    ("Russell 2000", "^RUT",       "IWM"),
+    ("Nikkei 225",   "^N225",      "EWJ"),
+    ("Nifty 50",     "^NSEI",      "INDA"),
+    ("CSI 300",      "000300.SS",  "MCHI"),
+    ("WTI Crude",    "CL=F",       "USO"),
 ]
 
 
@@ -86,6 +91,33 @@ def yahoo_chart(symbol: str, range_: str = "1mo", interval: str = "1d"):
         return {"meta": res["meta"], "rows": rows}
     except Exception:
         return None
+
+
+# ------------------------------------------------------------- Russell 1000
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def russell_1000_tickers() -> set:
+    """Russell 1000 constituents from iShares IWB holdings CSV (cached 24h)."""
+    try:
+        resp = requests.get(
+            "https://www.ishares.com/us/products/239707/ISHARES-RUSSELL-1000-ETF/"
+            "1467271812596.ajax",
+            params={"fileType": "csv", "fileName": "IWB_holdings", "dataType": "fund"},
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=15,
+        )
+        lines = resp.text.splitlines()
+        # iShares CSV has preamble rows — find the row that starts the data header
+        header_idx = next(
+            (i for i, ln in enumerate(lines) if ln.startswith("Ticker,")), None
+        )
+        if header_idx is None:
+            return set()
+        reader = csv.DictReader(io.StringIO("\n".join(lines[header_idx:])))
+        return {row["Ticker"].strip().upper()
+                for row in reader if row.get("Ticker", "").strip()}
+    except Exception:
+        return set()
 
 
 # ------------------------------------------------------------- SEC EDGAR
