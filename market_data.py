@@ -25,6 +25,7 @@ INDICES = [
     ("Nifty 50",     "^NSEI",      "INDA"),
     ("CSI 300",      "000300.SS",  "MCHI"),
     ("WTI Crude",    "CL=F",       "USO"),
+    ("10Y Yield",    "^TNX",       "IEF"),
 ]
 
 
