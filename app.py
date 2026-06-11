@@ -919,6 +919,22 @@ def render_topbar():
 
 # ══════════════════════════════════════════ API KEY BANNER ══════
 
+def _save_key_to_secrets(key: str) -> None:
+    """Persist key to .streamlit/secrets.toml so it survives restarts."""
+    import pathlib, re
+    secrets_path = pathlib.Path(__file__).parent / ".streamlit" / "secrets.toml"
+    secrets_path.parent.mkdir(exist_ok=True)
+    existing = secrets_path.read_text() if secrets_path.exists() else ""
+    # Replace existing FINNHUB_API_KEY line or append
+    line = f'FINNHUB_API_KEY = "{key}"\n'
+    if re.search(r"^FINNHUB_API_KEY\s*=", existing, re.MULTILINE):
+        existing = re.sub(r"^FINNHUB_API_KEY\s*=.*$", line.rstrip(),
+                          existing, flags=re.MULTILINE)
+    else:
+        existing = existing.rstrip("\n") + ("\n" if existing else "") + line
+    secrets_path.write_text(existing)
+
+
 def render_api_banner():
     if has_key:
         return
@@ -933,6 +949,7 @@ def render_api_banner():
         label_visibility="collapsed", key="api_key_input")
     if kc2.button("CONNECT", use_container_width=True, key="btn_connect_key"):
         if key_in.strip():
+            _save_key_to_secrets(key_in.strip())
             st.session_state.finnhub_api_key = key_in.strip()
             st.rerun()
         else:
