@@ -51,3 +51,78 @@ def index_quote(yahoo_symbol: str, proxy_symbol: str):
     if q:
         return q, proxy_symbol
     return None, yahoo_symbol
+
+
+# ------------------------------------------------------------- OHLCV charts
+
+CHART_RANGES = {
+    "1D": ("1d", "5m"), "1W": ("5d", "15m"), "1M": ("1mo", "1d"),
+    "3M": ("3mo", "1d"), "6M": ("6mo", "1d"), "1Y": ("1y", "1d"),
+}
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def yahoo_chart(symbol: str, range_: str = "1mo", interval: str = "1d"):
+    """OHLCV candles + quote meta from Yahoo's public chart endpoint."""
+    try:
+        resp = requests.get(
+            f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}",
+            params={"range": range_, "interval": interval,
+                    "includePrePost": "false"},
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=10,
+        )
+        res = resp.json()["chart"]["result"][0]
+        q = res["indicators"]["quote"][0]
+        rows = [
+            (t, o, h, l, c, v)
+            for t, o, h, l, c, v in zip(res.get("timestamp", []), q["open"],
+                                        q["high"], q["low"], q["close"],
+                                        q["volume"])
+            if c is not None and o is not None
+        ]
+        if not rows:
+            return None
+        return {"meta": res["meta"], "rows": rows}
+    except Exception:
+        return None
+
+
+# ------------------------------------------------------------- SEC EDGAR
+
+SEC_HEADERS = {"User-Agent": "InvestingTerminal personal-use tp2322@stern.nyu.edu"}
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def _sec_cik_map() -> dict:
+    try:
+        resp = requests.get("https://www.sec.gov/files/company_tickers.json",
+                            headers=SEC_HEADERS, timeout=10)
+        return {v["ticker"].upper(): int(v["cik_str"])
+                for v in resp.json().values()}
+    except Exception:
+        return {}
+
+
+@st.cache_data(ttl=21600, show_spinner=False)
+def sec_filings(symbol: str):
+    """Recent SEC filings for a ticker, newest first, with EDGAR links."""
+    cik = _sec_cik_map().get(symbol.upper())
+    if not cik:
+        return []
+    try:
+        resp = requests.get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json",
+                            headers=SEC_HEADERS, timeout=10)
+        rec = resp.json()["filings"]["recent"]
+        out = []
+        for form, filed, acc, doc, period in zip(
+                rec["form"], rec["filingDate"], rec["accessionNumber"],
+                rec["primaryDocument"], rec["reportDate"]):
+            out.append({
+                "form": form, "filed": filed, "period": period or "—",
+                "url": (f"https://www.sec.gov/Archives/edgar/data/{cik}/"
+                        f"{acc.replace('-', '')}/{doc}"),
+            })
+        return out
+    except Exception:
+        return []

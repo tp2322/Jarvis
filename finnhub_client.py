@@ -91,3 +91,21 @@ def company_news(symbol: str, days_back: int = 7, limit: int = 25):
 def earnings_calendar(date_from: str, date_to: str):
     data = _get("calendar/earnings", {"from": date_from, "to": date_to})
     return (data or {}).get("earningsCalendar", [])
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def earnings_surprises(symbol: str):
+    """Last quarterly EPS estimate-vs-actual datapoints."""
+    return _get("stock/earnings", {"symbol": symbol}) or []
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def recommendation_trends(symbol: str):
+    """Monthly analyst buy/hold/sell counts."""
+    return _get("stock/recommendation", {"symbol": symbol}) or []
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def insider_transactions(symbol: str, limit: int = 25):
+    data = _get("stock/insider-transactions", {"symbol": symbol})
+    return ((data or {}).get("data") or [])[:limit]

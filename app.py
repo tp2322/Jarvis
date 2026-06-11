@@ -9,8 +9,10 @@ from __future__ import annotations
 import datetime as dt
 
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
+from plotly.subplots import make_subplots
 
 import finnhub_client as fh
 import market_data as md
@@ -179,6 +181,260 @@ def news_row(item, tag: str = "") -> str:
             f"{rel_time(item.get('datetime'))}</div></div>")
 
 
+def kv_rows(pairs) -> str:
+    """Right-aligned key/value rows like a terminal quote panel."""
+    rows = ""
+    for k, v in pairs:
+        rows += (f"<div style='display:flex; justify-content:space-between; "
+                 f"border-bottom:1px solid #1a2029; padding:6px 2px; "
+                 f"font-size:0.82rem'><span style='color:{GRAY}'>{k}</span>"
+                 f"<span style='color:#e6edf3; font-variant-numeric:tabular-nums'>"
+                 f"{v}</span></div>")
+    return rows
+
+
+def fmt_num(v, fmt="{:,.2f}", dash="–"):
+    return fmt.format(v) if isinstance(v, (int, float)) else dash
+
+
+def candle_chart(rows, intraday: bool):
+    dates = [dt.datetime.fromtimestamp(r[0]) for r in rows]
+    o = [r[1] for r in rows]; h = [r[2] for r in rows]
+    l = [r[3] for r in rows]; c = [r[4] for r in rows]
+    v = [r[5] or 0 for r in rows]
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True,
+                        row_heights=[0.78, 0.22], vertical_spacing=0.03)
+    fig.add_trace(go.Candlestick(
+        x=dates, open=o, high=h, low=l, close=c, showlegend=False,
+        increasing_line_color=GREEN, increasing_fillcolor=GREEN,
+        decreasing_line_color=RED, decreasing_fillcolor=RED,
+        line=dict(width=1)), row=1, col=1)
+    fig.add_trace(go.Bar(
+        x=dates, y=v, showlegend=False,
+        marker_color=[GREEN if cc >= oo else RED for oo, cc in zip(o, c)],
+        marker_line_width=0), row=2, col=1)
+    fig.update_layout(
+        paper_bgcolor="#0f1319", plot_bgcolor="#0f1319", height=430,
+        margin=dict(l=0, r=0, t=8, b=0),
+        font=dict(family="ui-monospace, Menlo, monospace", size=11,
+                  color=GRAY),
+        xaxis_rangeslider_visible=False, bargap=0.25,
+    )
+    breaks = [dict(bounds=["sat", "mon"])]
+    if intraday:
+        breaks.append(dict(bounds=[16, 9.5], pattern="hour"))
+    fig.update_xaxes(gridcolor="#1a2029", rangebreaks=breaks)
+    fig.update_yaxes(gridcolor="#1a2029", side="right",
+                     tickformat=",.2f", row=1, col=1)
+    fig.update_yaxes(gridcolor="#1a2029", side="right", row=2, col=1)
+    return fig
+
+
+def render_research(sym: str):
+    """Full single-name view: header stats, candles, sub-tabs incl. filings."""
+    year = md.yahoo_chart(sym, "1y", "1d")
+    if not year:
+        st.markdown(f"<div class='panel' style='padding:12px 16px; color:{GRAY}'>"
+                    f"No data found for “{sym}”.</div>", unsafe_allow_html=True)
+        return
+    meta = year["meta"]
+    closes = [r[4] for r in year["rows"]]
+    vols = [r[5] or 0 for r in year["rows"]]
+    price = meta.get("regularMarketPrice") or closes[-1]
+    prev = closes[-2] if len(closes) > 1 else price
+    chg, chg_pct = price - prev, (price / prev - 1) * 100 if prev else 0
+    day_hi = meta.get("regularMarketDayHigh")
+    day_lo = meta.get("regularMarketDayLow")
+    wk52_hi = meta.get("fiftyTwoWeekHigh") or max(r[2] for r in year["rows"])
+    wk52_lo = meta.get("fiftyTwoWeekLow") or min(r[3] for r in year["rows"])
+    name = meta.get("longName") or meta.get("shortName") or ""
+    exch = meta.get("fullExchangeName") or meta.get("exchangeName") or ""
+
+    # quote header
+    st.markdown(
+        f"<div class='panel' style='padding:14px 18px; margin-bottom:8px'>"
+        f"<div style='display:flex; justify-content:space-between; "
+        f"align-items:center'>"
+        f"<div><span class='ntag' style='font-size:1.05rem'>{sym}</span>"
+        f"<span style='color:#c9d1d9'>{name}</span> "
+        f"<span class='pill' style='color:{GRAY}; border-color:#2a313c; "
+        f"margin-left:8px'>{exch}</span></div>"
+        f"<div style='text-align:right'>"
+        f"<span style='color:#e6edf3; font-size:1.5rem; font-weight:700; "
+        f"font-variant-numeric:tabular-nums'>{price:,.2f}</span> &nbsp;"
+        f"{chg_html(chg, chg_pct)}</div></div>"
+        f"<div style='display:flex; gap:28px; margin-top:10px; "
+        f"font-size:0.78rem'>"
+        + "".join(
+            f"<div><div style='color:{GRAY}'>{k}</div>"
+            f"<div style='color:#e6edf3'>{fmt_num(v)}</div></div>"
+            for k, v in [("High", day_hi), ("Low", day_lo),
+                         ("Prev Close", prev), ("52W High", wk52_hi),
+                         ("52W Low", wk52_lo)])
+        + "</div></div>", unsafe_allow_html=True)
+
+    # chart
+    rng = st.radio("Range", list(md.CHART_RANGES), index=2, horizontal=True,
+                   label_visibility="collapsed", key="chart_range")
+    r_, i_ = md.CHART_RANGES[rng]
+    chart = year if (r_, i_) == ("1y", "1d") else md.yahoo_chart(sym, r_, i_)
+    if chart:
+        st.plotly_chart(candle_chart(chart["rows"], intraday=i_.endswith("m")),
+                        use_container_width=True,
+                        config={"displayModeBar": False})
+
+    sub_ov, sub_earn, sub_an, sub_own, sub_news, sub_fil = st.tabs(
+        ["Overview", "Earnings", "Analyst", "Ownership", "News", "Filings"])
+
+    with sub_ov:
+        returns = pd.Series(closes).pct_change().dropna()
+        ann_vol = returns.std() * (252 ** 0.5) * 100 if len(returns) > 2 else None
+        ytd_start = next((r[4] for r in year["rows"]
+                          if dt.datetime.fromtimestamp(r[0]).year
+                          == dt.date.today().year), None)
+        ytd = (price / ytd_start - 1) * 100 if ytd_start else None
+        profile = fh.company_profile(sym) if has_key else {}
+        mcap = profile.get("marketCapitalization")
+        c1, c2 = st.columns(2)
+        with c1:
+            section("PRICE DATA")
+            st.markdown(kv_rows([
+                ("Price", fmt_num(price)), ("Day High", fmt_num(day_hi)),
+                ("Day Low", fmt_num(day_lo)), ("Prev Close", fmt_num(prev)),
+                ("52W High", fmt_num(wk52_hi)), ("52W Low", fmt_num(wk52_lo)),
+            ]), unsafe_allow_html=True)
+            section("MARKET DATA")
+            st.markdown(kv_rows([
+                ("Market Cap", fmt_num(mcap * 1e6, "${:,.0f}") if mcap else "–"),
+                ("Industry", profile.get("finnhubIndustry") or "–"),
+                ("Data Points (1Y)", f"{len(closes):,}"),
+            ]), unsafe_allow_html=True)
+        with c2:
+            section("VOLUME & VOLATILITY")
+            st.markdown(kv_rows([
+                ("Volume", fmt_num(meta.get("regularMarketVolume"), "{:,.0f}")),
+                ("Avg Volume (1Y)",
+                 fmt_num(sum(vols) / len(vols) if vols else None, "{:,.0f}")),
+                ("Annualized Vol", fmt_num(ann_vol, "{:.1f}%")),
+                ("YTD Return", fmt_num(ytd, "{:+.2f}%")),
+                ("Currency", meta.get("currency") or "–"),
+                ("Exchange", exch or "–"),
+            ]), unsafe_allow_html=True)
+
+    with sub_earn:
+        if not has_key:
+            st.caption("Finnhub API key required for earnings history.")
+        else:
+            surprises = fh.earnings_surprises(sym)
+            if not surprises:
+                st.caption("No earnings history available.")
+            else:
+                edf = pd.DataFrame([{
+                    "Period": e.get("period"), "EPS Estimate": e.get("estimate"),
+                    "EPS Actual": e.get("actual"),
+                    "Surprise": e.get("surprise"),
+                    "Surprise %": e.get("surprisePercent"),
+                } for e in surprises])
+                st.dataframe(
+                    edf.style.map(pnl_color, subset=["Surprise", "Surprise %"])
+                       .format({"EPS Estimate": "{:.2f}", "EPS Actual": "{:.2f}",
+                                "Surprise": "{:+.2f}", "Surprise %": "{:+.2f}%"},
+                               na_rep="—"),
+                    use_container_width=True, hide_index=True)
+
+    with sub_an:
+        if not has_key:
+            st.caption("Finnhub API key required for analyst data.")
+        else:
+            recs = fh.recommendation_trends(sym)
+            if not recs:
+                st.caption("No analyst recommendations available.")
+            else:
+                latest = recs[0]
+                total = sum(latest.get(k, 0) for k in
+                            ("strongBuy", "buy", "hold", "sell", "strongSell"))
+                if total:
+                    seg = [("Strong Buy", latest["strongBuy"], "#2ea043"),
+                           ("Buy", latest["buy"], GREEN),
+                           ("Hold", latest["hold"], ORANGE),
+                           ("Sell", latest["sell"], RED),
+                           ("Strong Sell", latest["strongSell"], "#da3633")]
+                    bar = "".join(
+                        f"<div style='background:{c}; width:{n / total * 100:.1f}%' "
+                        f"title='{k}: {n}'></div>" for k, n, c in seg if n)
+                    legend = " &nbsp; ".join(
+                        f"<span style='color:{c}'>■</span> {k} {n}"
+                        for k, n, c in seg)
+                    st.markdown(
+                        f"<div style='display:flex; height:14px; border-radius:3px; "
+                        f"overflow:hidden; margin:6px 0'>{bar}</div>"
+                        f"<div style='font-size:0.76rem; color:{GRAY}'>{legend} "
+                        f"&nbsp;·&nbsp; {latest.get('period')}</div>",
+                        unsafe_allow_html=True)
+                rdf = pd.DataFrame([{
+                    "Period": r.get("period"), "Strong Buy": r.get("strongBuy"),
+                    "Buy": r.get("buy"), "Hold": r.get("hold"),
+                    "Sell": r.get("sell"), "Strong Sell": r.get("strongSell"),
+                } for r in recs[:6]])
+                st.dataframe(rdf, use_container_width=True, hide_index=True)
+
+    with sub_own:
+        if not has_key:
+            st.caption("Finnhub API key required for ownership data.")
+        else:
+            ins = fh.insider_transactions(sym)
+            st.caption("Insider transactions (institutional 13F data is not "
+                       "on Finnhub's free tier).")
+            if not ins:
+                st.caption("No insider transactions reported.")
+            else:
+                idf = pd.DataFrame([{
+                    "Date": i.get("transactionDate"), "Insider": i.get("name"),
+                    "Change": i.get("change"), "Shares Held": i.get("share"),
+                    "Price": i.get("transactionPrice"),
+                    "Code": i.get("transactionCode"),
+                } for i in ins])
+                st.dataframe(
+                    idf.style.map(pnl_color, subset=["Change"])
+                       .format({"Change": "{:+,.0f}", "Shares Held": "{:,.0f}",
+                                "Price": "${:,.2f}"}, na_rep="—"),
+                    use_container_width=True, hide_index=True)
+
+    with sub_news:
+        items = fh.company_news(sym, days_back=14) if has_key else []
+        if not items:
+            st.caption("No recent news" +
+                       ("" if has_key else " — Finnhub API key required") + ".")
+        else:
+            st.markdown(f"<div class='panel'>"
+                        + "".join(news_row(a) for a in items[:25])
+                        + "</div>", unsafe_allow_html=True)
+
+    with sub_fil:
+        filings = md.sec_filings(sym)
+        tenq = [f for f in filings if f["form"] == "10-Q"][:6]
+        tenk = [f for f in filings if f["form"] == "10-K"][:2]
+        picked = sorted(tenq + tenk, key=lambda f: f["filed"], reverse=True)
+        if not picked:
+            st.caption("No 10-Q/10-K filings found on SEC EDGAR for this ticker.")
+        else:
+            rows = ""
+            for f in picked:
+                color = ORANGE if f["form"] == "10-K" else "#58a6ff"
+                rows += (f"<div class='nrow' style='display:flex; gap:16px; "
+                         f"align-items:center'>"
+                         f"<span class='pill' style='color:{color}; "
+                         f"border-color:{color}; min-width:46px; "
+                         f"text-align:center'>{f['form']}</span>"
+                         f"<a href='{f['url']}' target='_blank' "
+                         f"style='flex:1'>Period {f['period']}</a>"
+                         f"<span class='nmeta'>Filed {f['filed']}</span></div>")
+            st.markdown(f"<div class='panel'>{rows}</div>",
+                        unsafe_allow_html=True)
+            st.caption("Six most recent 10-Qs and two most recent 10-Ks · "
+                       "Source: SEC EDGAR")
+
+
 # ---------------------------------------------------------------- top bar
 c_brand, c_search, c_clock = st.columns([2, 4, 3])
 with c_brand:
@@ -212,23 +468,9 @@ st.markdown("<div style='border-bottom:1px solid #1e242c; "
 watch_symbols = sorted({p["symbol"] for p in data["positions"]})
 has_key = bool(fh.get_api_key())
 
-# ticker search result strip
+# ticker research view (chart, stats, filings, ...) replaces the page
 if ticker_q:
-    q = fh.quote(ticker_q) if has_key else None
-    if q:
-        profile = fh.company_profile(ticker_q)
-        name = profile.get("name", "") if profile else ""
-        st.markdown(
-            f"<div class='panel' style='padding:10px 16px; margin-bottom:6px'>"
-            f"<span class='ntag'>{ticker_q}</span>"
-            f"<span style='color:#c9d1d9'>{name}</span> &nbsp; "
-            f"<b style='color:#e6edf3; font-size:1.05rem'>${q['c']:,.2f}</b> &nbsp;"
-            f"{chg_html(q['d'], q['dp'])}</div>", unsafe_allow_html=True)
-    else:
-        st.markdown(f"<div class='panel' style='padding:10px 16px; margin-bottom:6px; "
-                    f"color:{GRAY}'>No quote for “{ticker_q}”"
-                    f"{'' if has_key else ' — add your Finnhub API key in the sidebar'}"
-                    f"</div>", unsafe_allow_html=True)
+    render_research(ticker_q)
 
 # ---------------------------------------------------------------- sidebar
 with st.sidebar:
