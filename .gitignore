@@ -2,5 +2,12 @@
 __pycache__/
 *.pyc
 .DS_Store
+
+# secrets — never commit these
 .streamlit/secrets.toml
+.env
+.env.*
+*.env
+
+# user data
 watchlist.json

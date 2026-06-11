@@ -7,6 +7,7 @@ Set FINNHUB_API_KEY as an env var or in .streamlit/secrets.toml.
 from __future__ import annotations
 
 import datetime as dt
+import html as _html
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -161,6 +162,17 @@ def rel_time(unix_ts) -> str:
     return f"{d} day{'s' if d > 1 else ''} ago"
 
 
+def h(text) -> str:
+    """HTML-escape a value before interpolating into markup."""
+    return _html.escape(str(text) if text is not None else "")
+
+
+def safe_url(url: str, fallback: str = "#") -> str:
+    """Return url only if it uses a safe scheme; otherwise fallback."""
+    s = (url or "").strip().lower()
+    return url if s.startswith(("https://", "http://")) else fallback
+
+
 def section(title: str, right: str = ""):
     st.markdown(f"<div class='sec'><span class='t'>{title}</span>"
                 f"<span class='r'>{right}</span></div>", unsafe_allow_html=True)
@@ -173,11 +185,11 @@ def chg_html(d: float, dp: float, decimals: int = 2) -> str:
 
 
 def news_row(item, tag: str = "") -> str:
-    tag_html = f"<span class='ntag'>{tag}</span>" if tag else ""
+    tag_html = f"<span class='ntag'>{h(tag)}</span>" if tag else ""
     return (f"<div class='nrow'>{tag_html}"
-            f"<a href='{item.get('url', '#')}' target='_blank'>"
-            f"{item.get('headline', '')}</a>"
-            f"<div class='nmeta'>{item.get('source', '')} · "
+            f"<a href='{safe_url(item.get('url', ''))}' target='_blank' rel='noopener'>"
+            f"{h(item.get('headline', ''))}</a>"
+            f"<div class='nmeta'>{h(item.get('source', ''))} · "
             f"{rel_time(item.get('datetime'))}</div></div>")
 
 
@@ -234,8 +246,8 @@ def render_research(sym: str):
     """Full single-name view: header stats, candles, sub-tabs incl. filings."""
     year = md.yahoo_chart(sym, "1y", "1d")
     if not year:
-        st.markdown(f"<div class='panel' style='padding:12px 16px; color:{GRAY}'>"
-                    f"No data found for “{sym}”.</div>", unsafe_allow_html=True)
+        st.markdown(f”<div class='panel' style='padding:12px 16px; color:{GRAY}'>”
+                    f”No data found for &#8220;{h(sym)}&#8221;.</div>”, unsafe_allow_html=True)
         return
     meta = year["meta"]
     closes = [r[4] for r in year["rows"]]
@@ -255,10 +267,10 @@ def render_research(sym: str):
         f"<div class='panel' style='padding:14px 18px; margin-bottom:8px'>"
         f"<div style='display:flex; justify-content:space-between; "
         f"align-items:center'>"
-        f"<div><span class='ntag' style='font-size:1.05rem'>{sym}</span>"
-        f"<span style='color:#c9d1d9'>{name}</span> "
+        f"<div><span class='ntag' style='font-size:1.05rem'>{h(sym)}</span>"
+        f"<span style='color:#c9d1d9'>{h(name)}</span> "
         f"<span class='pill' style='color:{GRAY}; border-color:#2a313c; "
-        f"margin-left:8px'>{exch}</span></div>"
+        f"margin-left:8px'>{h(exch)}</span></div>"
         f"<div style='text-align:right'>"
         f"<span style='color:#e6edf3; font-size:1.5rem; font-weight:700; "
         f"font-variant-numeric:tabular-nums'>{price:,.2f}</span> &nbsp;"
@@ -425,10 +437,10 @@ def render_research(sym: str):
                          f"align-items:center'>"
                          f"<span class='pill' style='color:{color}; "
                          f"border-color:{color}; min-width:46px; "
-                         f"text-align:center'>{f['form']}</span>"
-                         f"<a href='{f['url']}' target='_blank' "
-                         f"style='flex:1'>Period {f['period']}</a>"
-                         f"<span class='nmeta'>Filed {f['filed']}</span></div>")
+                         f"text-align:center'>{h(f['form'])}</span>"
+                         f"<a href='{safe_url(f['url'])}' target='_blank' "
+                         f"rel='noopener' style='flex:1'>Period {h(f['period'])}</a>"
+                         f"<span class='nmeta'>Filed {h(f['filed'])}</span></div>")
             st.markdown(f"<div class='panel'>{rows}</div>",
                         unsafe_allow_html=True)
             st.caption("Six most recent 10-Qs and two most recent 10-Ks · "
@@ -889,7 +901,7 @@ with tab_charts:
                             f"align-items:center; justify-content:center; "
                             f"color:{RED}; font-size:0.8rem; "
                             f"border:1px dashed #1e242c; border-radius:4px'>"
-                            f"No data for {sym}</div>",
+                            f"No data for {h(sym)}</div>",
                             unsafe_allow_html=True)
                 return
 
@@ -905,8 +917,8 @@ with tab_charts:
             st.markdown(
                 f"<div style='display:flex; justify-content:space-between; "
                 f"align-items:baseline; margin-bottom:2px'>"
-                f"<span style='color:{ORANGE}; font-weight:700'>{sym}</span>"
-                f"<span style='color:#8b949e; font-size:0.72rem'>{name[:28]}</span>"
+                f"<span style='color:{ORANGE}; font-weight:700'>{h(sym)}</span>"
+                f"<span style='color:#8b949e; font-size:0.72rem'>{h(name[:28])}</span>"
                 f"</div>"
                 f"<div style='display:flex; gap:10px; align-items:baseline; "
                 f"margin-bottom:4px'>"
