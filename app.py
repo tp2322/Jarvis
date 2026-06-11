@@ -246,8 +246,8 @@ def render_research(sym: str):
     """Full single-name view: header stats, candles, sub-tabs incl. filings."""
     year = md.yahoo_chart(sym, "1y", "1d")
     if not year:
-        st.markdown(f”<div class='panel' style='padding:12px 16px; color:{GRAY}'>”
-                    f”No data found for &#8220;{h(sym)}&#8221;.</div>”, unsafe_allow_html=True)
+        st.markdown(f"<div class='panel' style='padding:12px 16px; color:{GRAY}'>"
+                    f"No data found for &ldquo;{h(sym)}&rdquo;.</div>", unsafe_allow_html=True)
         return
     meta = year["meta"]
     closes = [r[4] for r in year["rows"]]
